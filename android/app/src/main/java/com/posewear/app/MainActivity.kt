@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -56,6 +57,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import java.io.File
 
@@ -64,6 +68,27 @@ private val SplashBg = Color(0xFF111111)
 class MainActivity : ComponentActivity() {
 
     private var webView: WebView? = null
+    private var rootLayout: SwipeRefreshLayout? = null
+
+    private fun isNight(context: Context): Boolean =
+        (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+
+    private fun bandColor(context: Context): Int =
+        if (isNight(context)) 0xFF111111.toInt() else 0xFFFFFFFF.toInt()
+
+    private fun applySystemBarAppearance() {
+        val night = isNight(this)
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = !night
+        controller.isAppearanceLightNavigationBars = !night
+        rootLayout?.setBackgroundColor(bandColor(this))
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applySystemBarAppearance()
+    }
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingFileParams: WebChromeClient.FileChooserParams? = null
     private var cameraCaptureUri: Uri? = null
@@ -126,15 +151,31 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier.fillMaxSize(),
                 factory = { context ->
                     val refresh = SwipeRefreshLayout(context)
+                    refresh.setBackgroundColor(bandColor(context))
                     val wv = WebView(context)
                     refresh.addView(wv)
+
+                    // Keep the page clear of the status bar, gesture bar and cutouts:
+                    // pad the container, the band behind the bars takes the page color.
+                    ViewCompat.setOnApplyWindowInsetsListener(refresh) { v, insets ->
+                        val bars = insets.getInsets(
+                            WindowInsetsCompat.Type.systemBars() or
+                                WindowInsetsCompat.Type.displayCutout()
+                        )
+                        v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                        insets
+                    }
 
                     wv.settings.apply {
                         javaScriptEnabled = true
                         domStorageEnabled = true
                         loadWithOverviewMode = true
                         useWideViewPort = true
-                        builtInZoomControls = true
+                        // No page-level pinch zoom: with a zoomed visual viewport the site's
+                        // fixed-position dropdowns/panels render offset from their anchors.
+                        // The site has its own zoom tools inside the image lightbox.
+                        setSupportZoom(false)
+                        builtInZoomControls = false
                         displayZoomControls = false
                         setSupportMultipleWindows(false)
                     }
@@ -259,6 +300,8 @@ class MainActivity : ComponentActivity() {
                     refresh.setOnRefreshListener { wv.reload() }
 
                     webView = wv
+                    rootLayout = refresh
+                    applySystemBarAppearance()
                     wv.loadUrl(siteUrl)
                     refresh
                 },
